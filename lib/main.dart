@@ -1,5 +1,3 @@
-import 'package:flutter/material.dart';
-
 import 'package:flame/components.dart';
 import 'package:flame/experimental.dart';
 import 'package:flame/game.dart';
@@ -12,8 +10,9 @@ import 'package:dinojump03/components/tile_map_component.dart';
 import 'package:dinojump03/ovelays/game_over.dart';
 import 'package:dinojump03/ovelays/stadistics.dart';
 
-import 'package:audioplayers/audioplayers.dart';
+// import 'package:audioplayers/audioplayers.dart';
 import 'package:flame_audio/flame_audio.dart';
+import 'package:material_ui/material_ui.dart';
 
 class MyGame extends FlameGame
     with HasKeyboardHandlerComponents, HasCollisionDetection {

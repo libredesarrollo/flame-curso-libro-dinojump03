@@ -39,6 +39,7 @@ dependencies:
   flame: 
   flame_tiled: 
   flame_audio: 
+  material_ui:
 
 dev_dependencies:
   flutter_test:
