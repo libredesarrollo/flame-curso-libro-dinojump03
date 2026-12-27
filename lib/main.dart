@@ -9,9 +9,9 @@ import 'package:dinojump03/components/sky_component.dart';
 import 'package:dinojump03/components/tile_map_component.dart';
 import 'package:dinojump03/ovelays/game_over.dart';
 import 'package:dinojump03/ovelays/stadistics.dart';
+import 'package:dinojump03/utils/sound_manager.dart';
 
 // import 'package:audioplayers/audioplayers.dart';
-import 'package:flame_audio/flame_audio.dart';
 import 'package:material_ui/material_ui.dart';
 
 class MyGame extends FlameGame
@@ -22,11 +22,12 @@ class MyGame extends FlameGame
   late TileMapComponent background;
 
   final world = World();
+  final sound = SoundManager();
 
   late final CameraComponent cameraComponent;
 
   @override
-  void onLoad() {
+  Future<void> onLoad() async {
     background = TileMapComponent();
     add(world);
 
@@ -54,7 +55,7 @@ class MyGame extends FlameGame
       },
     );
 
-    startBgMusic();
+    await startBgMusic();
     add(ScreenHitbox());
   }
 
@@ -84,13 +85,12 @@ class MyGame extends FlameGame
 
   @override
   void onRemove() {
-    FlameAudio.bgm.stop();
+    sound.stopBgm();
     super.onRemove();
   }
 
-  void startBgMusic() {
-    FlameAudio.bgm.initialize();
-    FlameAudio.bgm.play('background.wav', volume: 0.1);
+  Future<void> startBgMusic() {
+    return sound.playBgm('background.wav', volume: 0.1);
   }
 }
 

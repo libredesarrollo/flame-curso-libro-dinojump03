@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Capturar errores de audio en Linux con Flutter, Flame y audioplayers</title>
+</head>
+<body>
+
+<h1>Capturar errores de audio en Linux con Flutter, Flame y audioplayers</h1>
+
+<h2>El problema</h2>
+
+<p>Al ejecutar el juego en Linux en modo debug se producía este error al intentar reproducir la música de fondo:</p>
+
+<pre><code>AudioPlayers Exception: AudioPlayerException(
+	AssetSource(path: background.wav, mimeType: null),
+	PlatformException(LinuxAudioError, Unknown GstGError. See details., A la instalación de GStreamer le falta un complemento. (Domain: gst-core-error-quark, Code: 12), null)
+)</code></pre>
+
+<p>El juego seguía arrancando, pero la consola quedaba llena de un error no manejado y el audio no sonaba. El archivo <code>assets/audio/background.wav</code> y las llamadas a <code>FlameAudio</code> estaban correctos: la causa era del sistema, no del código Dart.</p>
+
+<h2>Por qué ocurre</h2>
+
+<p>El plugin Linux de <code>audioplayers</code> utiliza GStreamer para decodificar el audio. Si la instalación de GStreamer no tiene los complementos necesarios, el motor nativo emite un error <code>LinuxAudioError</code> con el mensaje «A la instalación de GStreamer le falta un complemento».</p>
+
+<p>Hay dos detalles importantes a la hora de capturarlo desde la aplicación:</p>
+
+<ul>
+<li>En <code>lib/main.dart</code>, <code>startBgMusic()</code> llamaba a <code>FlameAudio.bgm.initialize()</code> y <code>FlameAudio.bgm.play('background.wav', volume: 0.1)</code> sin <code>await</code> y sin <code>try/catch</code>, dentro de un <code>onLoad()</code> que tampoco era asíncrono. Por tanto, ningún <code>catch</code> podía interceptar el fallo.</li>
+<li>Parte de los errores de <code>audioplayers</code> no se lanzan como excepción del <code>Future</code>, sino que llegan por el <em>event stream</em> de la plataforma y son impresos directamente por <code>AudioLogger.error()</code> con el prefijo <code>AudioPlayers Exception:</code>. Un <code>try/catch</code> alrededor de <code>play()</code> evita el fallo de la llamada, pero no silencia ese <code>print</code> interno; para eso hay que ajustar <code>AudioLogger.logLevel</code>.</li>
+<li>Lo mismo afecta a <code>FlameAudio.loop('step.wav')</code> y a los efectos <code>die.mp3</code> y <code>explosion.wav</code>: en un sistema sin GStreamer todos fallarían de la misma forma.</li>
+</ul>
+
+<h2>La solución</h2>
+
+<p>Se centraliza todo el audio en <code>lib/utils/sound_manager.dart</code>. La clase <code>SoundManager</code> envuelve cada llamada a <code>FlameAudio</code> en <code>try/catch</code>, mantiene un estado <code>enabled</code> y, si el sistema no puede reproducir sonido, desactiva el audio y permite que el juego continúe sin interrumpirse. En Linux además se silencia <code>AudioLogger</code> para que los errores asíncronos de GStreamer no ensucien la consola.</p>
+
+<p>El reproductor de pasos pasa a ser nullable (<code>AudioPlayer?</code>) para que el juego funcione incluso si no se pudo cargar <code>step.wav</code>.</p>
+
+<h2>Código utilizado</h2>
+
+<h3>lib/utils/sound_manager.dart (archivo nuevo)</h3>
+
+<pre><code>import &#x27;package:flame_audio/flame_audio.dart&#x27;;
+import &#x27;package:flutter/foundation.dart&#x27;;
+
+/// Centraliza la reproducción de audio y permite que el juego siga funcionando
+/// cuando el sistema no puede reproducir sonido (por ejemplo, Linux sin los
+/// plugins de GStreamer instalados).
+class SoundManager {
+  bool enabled = true;
+  bool _initialized = false;
+
+  Future&lt;void&gt; initialize() async {
+    // En Linux, audioplayers envía los errores de GStreamer por el event stream
+    // y los imprime a través de AudioLogger aunque los Futures terminen con
+    // éxito. Silenciar el logger evita el ruido en consola en esa plataforma.
+    if (!kIsWeb &amp;&amp; defaultTargetPlatform == TargetPlatform.linux) {
+      AudioLogger.logLevel = AudioLogLevel.none;
+    }
+
+    if (_initialized || !enabled) {
+      return;
+    }
+
+    try {
+      await FlameAudio.bgm.initialize();
+      _initialized = true;
+    } catch (error) {
+      _disable(error);
+    }
+  }
+
+  Future&lt;void&gt; playBgm(String fileName, {double volume = 0.1}) async {
+    if (!enabled) {
+      return;
+    }
+
+    await initialize();
+    if (!enabled) {
+      return;
+    }
+
+    try {
+      await FlameAudio.bgm.play(fileName, volume: volume);
+    } catch (error) {
+      _disable(error);
+    }
+  }
+
+  Future&lt;AudioPlayer?&gt; loopSfx(String fileName, {double volume = 1.0}) async {
+    if (!enabled) {
+      return null;
+    }
+
+    try {
+      return await FlameAudio.loop(fileName, volume: volume);
+    } catch (error) {
+      _disable(error);
+      return null;
+    }
+  }
+
+  Future&lt;void&gt; playSfx(String fileName, {double volume = 1.0}) async {
+    if (!enabled) {
+      return;
+    }
+
+    try {
+      await FlameAudio.play(fileName, volume: volume);
+    } catch (error) {
+      _disable(error);
+    }
+  }
+
+  Future&lt;void&gt; stopBgm() async {
+    if (!_initialized) {
+      return;
+    }
+
+    try {
+      await FlameAudio.bgm.stop();
+    } catch (_) {
+      // El audio ya no está disponible; no afecta al juego.
+    }
+  }
+
+  Future&lt;void&gt; setEnabled(bool value) async {
+    enabled = value;
+    if (!enabled) {
+      await stopBgm();
+      return;
+    }
+    await initialize();
+  }
+
+  void _disable(Object error) {
+    enabled = false;
+    if (kDebugMode) {
+      debugPrint(&#x27;Audio desactivado: $error&#x27;);
+    }
+  }
+}</code></pre>
+
+<h3>lib/main.dart (cambios relevantes)</h3>
+
+<p>Se añade el campo <code>sound</code>, <code>onLoad()</code> pasa a ser asíncrono y el arranque de la música y la parada al salir pasan por <code>SoundManager</code>:</p>
+
+<pre><code>import &#x27;package:dinojump03/utils/sound_manager.dart&#x27;;
+
+// import &#x27;package:audioplayers/audioplayers.dart&#x27;;
+import &#x27;package:material_ui/material_ui.dart&#x27;;
+
+class MyGame extends FlameGame
+    with HasKeyboardHandlerComponents, HasCollisionDetection {
+  double elapsedTime = 0.0;
+  int collisionMeteors = 0;
+  late PlayerComponent player;
+  late TileMapComponent background;
+
+  final world = World();</code></pre>
+<pre><code>    await startBgMusic();</code></pre>
+<pre><code>  void onRemove() {
+    sound.stopBgm();
+    super.onRemove();
+  }
+
+  Future&lt;void&gt; startBgMusic() {
+    return sound.playBgm(&#x27;background.wav&#x27;, volume: 0.1);</code></pre>
+
+<h3>lib/components/player_component.dart (cambios relevantes)</h3>
+
+<p>El reproductor de pasos puede ser nulo y los efectos pasan por <code>game.sound</code>:</p>
+
+<pre><code>  AudioPlayer? audioPlayerRunning;</code></pre>
+<pre><code>    audioPlayerRunning = await game.sound.loopSfx(&#x27;step.wav&#x27;);
+    await audioPlayerRunning?.stop();</code></pre>
+<pre><code>    if (keysPressed.isEmpty) {
+      animation = idleAnimation;
+      movementType = MovementType.idle;
+      velocity = Vector2.all(0);
+      if (audioPlayerRunning?.state == PlayerState.playing) {
+        audioPlayerRunning?.stop();
+      }
+    } else {
+      if (!isMoving) {</code></pre>
+<pre><code>      game.sound.playSfx(&#x27;explosion.wav&#x27;);</code></pre>
+<pre><code>      game.sound.playSfx(&#x27;die.mp3&#x27;);</code></pre>
+
+<h2>Resultado</h2>
+
+<p>Después del cambio, al ejecutar en Linux solo aparece un mensaje controlado de depuración (<code>Audio desactivado: PlatformException(...)</code>) y ya no se lanza la excepción de <code>audioplayers</code>. El juego sigue siendo jugable; únicamente el audio queda desactivado en ese entorno.</p>
+
+<p>Para habilitar el sonido en Linux durante el desarrollo hay que instalar los complementos de GStreamer que faltan, por ejemplo <code>gstreamer1.0-plugins-good</code> y <code>gstreamer1.0-plugins-base</code> (y <code>gstreamer1.0-libav</code> o <code>gstreamer1.0-plugins-ugly</code> si se usan MP3). En Android, iOS, Web y Windows no se requiere nada adicional. Como mejora posterior, conviene comprimir <code>background.wav</code> (cerca de 10 MB sin comprimir) a un formato más ligero como OGG o MP3.</p>
+
+</body>
+</html>

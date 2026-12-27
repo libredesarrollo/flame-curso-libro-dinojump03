@@ -34,7 +34,7 @@ class PlayerComponent extends Character {
   late SpriteAnimationTicker deadAnimationTicker;
 
   bool isMoving = false;
-  late AudioPlayer audioPlayerRunning;
+  AudioPlayer? audioPlayerRunning;
 
   PlayerComponent({required this.mapSize, required this.game}) : super() {
     anchor = Anchor.center;
@@ -78,10 +78,8 @@ class PlayerComponent extends Character {
       ..debugMode = true
       ..debugColor = Colors.orange;
 
-    FlameAudio.loop('step.wav').then((audioPlayer) {
-      audioPlayerRunning = audioPlayer;
-      audioPlayerRunning.stop();
-    });
+    audioPlayerRunning = await game.sound.loopSfx('step.wav');
+    await audioPlayerRunning?.stop();
 
     // foot = RectangleHitbox(
     //     size: Vector2(50, 10),
@@ -104,13 +102,13 @@ class PlayerComponent extends Character {
       animation = idleAnimation;
       movementType = MovementType.idle;
       velocity = Vector2.all(0);
-      if (audioPlayerRunning.state == PlayerState.playing) {
-        audioPlayerRunning.stop();
+      if (audioPlayerRunning?.state == PlayerState.playing) {
+        audioPlayerRunning?.stop();
       }
     } else {
       if (!isMoving) {
-        if (audioPlayerRunning.state == PlayerState.stopped) {
-          audioPlayerRunning.resume();
+        if (audioPlayerRunning?.state == PlayerState.stopped) {
+          audioPlayerRunning?.resume();
         }
       }
     }
@@ -315,7 +313,7 @@ class PlayerComponent extends Character {
     }
 
     if (other is Life && game.collisionMeteors > 0) {
-      FlameAudio.play('explosion.wav');
+      game.sound.playSfx('explosion.wav');
       game.collisionMeteors--;
       game.overlays.remove('Statistics');
       game.overlays.add('Statistics');
@@ -334,7 +332,7 @@ class PlayerComponent extends Character {
 
     if (game.collisionMeteors >= 3 && !inviciblePlayer) {
       reset(dead: true);
-      FlameAudio.play('die.mp3');
+      game.sound.playSfx('die.mp3');
     }
 
     super.onCollisionStart(points, other);
