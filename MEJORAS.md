@@ -16,16 +16,21 @@ HUD en Flutter como overlay (`Statistics`) y pantalla de fin (`GameOver`).
 
 ## Fase 1 — Correcciones funcionales (P0)
 
-### 1.1 Física independiente del framerate
-- **Archivo:** `lib/components/player_component.dart:249-263`
-- **Problema:** `velocity.y += gravity` no multiplica por `dt`. A 120 Hz el jugador cae el doble de rápido que a 60 Hz.
-  Además `gravity = 15` y `terminalVelocity = 150` (`lib/components/character.dart:21`,
-  `lib/components/player_component.dart:32`) están mezclados con `jumpForceUp = 600` usado también
-  como velocidad horizontal de caminata (`:168-169`), dificultando el balanceo.
-- **Cambio propuesto:**
-  - Pasar gravedad, velocidades y salts a unidades/segundo y aplicar `velocity.y += gravity * dt`.
-  - Separar constantes: `gravity`, `jumpSpeed`, `walkSpeed`, `runSpeed`, `terminalVelocity`.
-  - Ajustar tamaño del hitbox y comprobar que el salto no atraviesa plataformas a baja tasa de frames.
+### 1.1 Física independiente del framerate ✅ (aplicado)
+- **Archivos:** `lib/components/character.dart`, `lib/components/player_component.dart`
+- **Problema:** `velocity.y += gravity` no multiplicaba por `dt`. A 120 Hz el jugador caía el doble de rápido que a 60 Hz.
+  Además `gravity = 15` y `terminalVelocity = 150` estaban mezclados con `jumpForceUp = 600`, usado
+  también como velocidad horizontal de caminata, dificultando el balanceo.
+- **Solución aplicada:**
+  - Constantes en `Character` en unidades/segundo: `gravity = 900 px/s²` (equivalente a los
+    antiguos 15 px/frame a 60 Hz), `jumpSpeed = 600 px/s`, `walkSpeed = 600 px/s`,
+    `runSpeed = 1200 px/s`, `jumpHorizontalSpeed = 100 px/s`, `terminalVelocity = 150 px/s`.
+  - Integración `velocity.y = (velocity.y + gravity * physicsDt).clamp(-jumpSpeed, terminalVelocity)`
+    y `position += velocity * physicsDt`.
+  - `physicsDt = dt.clamp(0.0, 1/30)` para evitar desplazamientos excesivos tras un frame largo;
+    los temporizadores siguen usando `dt` real.
+  - Altura del salto verificada: ~190–198 px entre 30 y 144 Hz (antes variaba al doble según FPS).
+  - Documento de apoyo para el libro: `docs/02_fisica_independiente_del_framerate.html`.
 
 ### 1.2 Daño registrado en `onCollisionEnd` y muerte en colisiones de ítems
 - **Archivo:** `lib/components/player_component.dart:317-338, 354-358`
@@ -39,14 +44,20 @@ HUD en Flutter como overlay (`Statistics`) y pantalla de fin (`GameOver`).
   - Evaluar la muerte **solo** cuando el estado de vida llega a 0, fuera de las ramas de consumibles.
   - Unificar la gestión de vidas en el estado del juego (`health`, `maxHealth = 3`).
 
-### 1.3 Detección de suelo frágil
-- **Archivo:** `lib/components/player_component.dart:284-315`
-- **Problema:** exige `points.length == 2`, usa un `print(v.toString())` en cada colisión y calcula
-  `separationDistance` con números mágicos (`size.y / 2 - collisionNormal.length - 10`).
-- **Cambio propuesto:**
-  - Usar un hitbox de pies o resolver la colisión contra `Ground` de forma estable sin depender del
-    número de puntos de intersección (comprobar normal + `velocity.y >= 0` y alinear `position.y`).
-  - Eliminar el `print`.
+### 1.3 Detección de suelo frágil ✅ (aplicado)
+- **Archivo:** `lib/components/player_component.dart`
+- **Problema:** exigía `points.length == 2`, usaba `print(v.toString())` en cada colisión, calculaba
+  `separationDistance` con números mágicos y solo se ejecutaba en `onCollisionStart`. Al caminar,
+  un borde exacto o un punto de intersección distinto podía dejar `inGround = false` y el dino
+  caía al vacío.
+- **Solución aplicada:**
+  - `_groundContacts` lleva el conjunto de suelos en contacto; `inGround` solo se pone a `false`
+    cuando queda vacío.
+  - `_resolveGroundContact()` se llama en `onCollisionStart` **y** en `onCollision` (cada tick):
+    comprueba `!jumpUp && velocity.y >= 0`, que los pies venían desde arriba (`_previousFeetY`)
+    y alinea `position.y` con `ground.absolutePosition.y + 1` (solape de 1 px para no perder contacto).
+  - Se eliminaron `fromAbove` y el `print`; `reset()` limpia el estado de contacto.
+  - Verificado en simulación a 30/60/120/144 Hz: aterrizaje y caminata estable sobre el suelo principal.
 
 ### 1.4 `reset()` incompleto
 - **Archivo:** `lib/components/player_component.dart:363-400`
@@ -90,7 +101,7 @@ HUD en Flutter como overlay (`Statistics`) y pantalla de fin (`GameOver`).
   - En Linux se ajusta `AudioLogger.logLevel = AudioLogLevel.none` para silenciar los errores que
     `audioplayers` imprime por el *event stream* (que un `try/catch` por sí solo no suprime).
   - `audioPlayerRunning` pasa a ser nullable (`AudioPlayer?`) para tolerar que `step.wav` no cargue.
-  - Documento de apoyo para el libro: `docs/capturar_error_audio_linux.html`.
+  - Documento de apoyo para el libro: `docs/01_capturar_error_audio_linux.html`.
 - **Causa raíz en el entorno:** instalar `gstreamer1.0-plugins-good`, `gstreamer1.0-plugins-base`
   (y `gstreamer1.0-libav` / `gstreamer1.0-plugins-ugly` según el formato) habilita el audio en Linux.
 
@@ -107,6 +118,47 @@ HUD en Flutter como overlay (`Statistics`) y pantalla de fin (`GameOver`).
   con un `debugPrint` si falla, para que el juego continúe con el color de fondo.
 - **Nota:** el *hot restart* no recrea el proceso nativo ni su gestor de assets; tras cambios
   de assets o del bundle hay que **detener y volver a ejecutar** la app por completo.
+
+### 1.9 Entrada: el personaje no se detiene al soltar la tecla ✅ (aplicado)
+- **Archivos:** `lib/components/player_component.dart`, `lib/main.dart`
+- **Problema:** `onKeyEvent` solo volvía a `idle` cuando `keysPressed.isEmpty`. Si quedaba pulsada
+  cualquier otra tecla (Shift, un atajo del sistema) o se perdía el `KeyUpEvent` al cambiar de foco,
+  `movementType` conservaba `walkingright`/`runright` y `velocity.x` seguía empujando al dino.
+- **Solución aplicada:**
+  - `_keysPressed` rastrea únicamente las teclas de movimiento (`_movementKeys`); `_syncKeys()`
+    las compara en cada frame con `HardwareKeyboard.instance.logicalKeysPressed` para descartar
+    teclas cuyo `KeyUpEvent` no llegó.
+  - `update(dt)` recalcula el movimiento y la animación en cada frame; `_horizontalDirection()`
+    devuelve 0 cuando no hay tecla direccional o cuando izquierda y derecha están pulsadas a la vez.
+  - `releaseKeys()` se llama al reiniciar (`reset()`), al perder el foco del `GameWidget`
+    (`FocusNode` en `main.dart`) y al pasar la app a segundo plano (`lifecycleStateChange`).
+  - Se añadió soporte para `shiftRight` y se corrigió el audio de paso (se detiene al quedar idle).
+
+### 1.10 Movimiento a trompezones ✅ (aplicado)
+- **Archivos:** `lib/components/character.dart`, `lib/components/player_component.dart`
+- **Referencia de patrones:** `anexo_movimiento_salto.html` y `player.dart` del proyecto `dino02`
+  (Forge2D). **Este proyecto sigue sin Forge2D**: solo se trasladan los patrones a la física manual
+  de Flame (`Character` + `RectangleHitbox` + `position += velocity * physicsDt`).
+- **Problema:** `_applyInput()` asignaba `velocity.x` a 0 / 600 / 1200 px/s en un solo frame; cualquier
+  frame con `inGround = false` reducía la velocidad a `jumpHorizontalSpeed = 100 px/s`, y
+  `_resolveGroundContact()` corregía 1 px de solape. `KeyRepeatEvent` podía re-disparar el salto y
+  `walkAnimation`/`runAnimation` compartían `stepTime = .08` sin seguir la velocidad real.
+- **Solución aplicada:**
+  - `onKeyEvent()` solo registra intenciones puntuales (`KeyDownEvent` para el *jump buffer*,
+    `KeyUpEvent` para el salto variable), ignorando `KeyRepeatEvent`; `update(dt)` es la única
+    fuente de verdad.
+  - `_moveTowards()` + tasas en `Character`: `groundAcceleration = 3600`, `groundFriction = 4800`,
+    `airAcceleration = 1800`, `airDrag = 300` px/s². Se elimina `jumpHorizontalSpeed`: en el aire
+    se conserva la inercia y Shift no acelera.
+  - Suelo estable: `_supportedGrounds` (solo apoyo desde arriba), solape de 0,5 px,
+    `_groundGraceTime = 0.07 s`, `_jumpGroundLockTime = 0.05 s`, `coyoteTime = 0.12 s` y
+    `jumpBufferTime = 0.12 s`, con `_executeJump()` como único punto de salto.
+  - Animación derivada de `velocity` y del contacto: nuevo `MovementType.fall`, `setFacing()` con
+    guard, `_setMode()` solo al cambiar de estado y `stepTime` modulado por la velocidad.
+    Se protege la animación de muerte mientras `blockPlayer` está activo.
+  - Verificado en simulación a 30/60/120/144 Hz (arranque/frenado suaves, sin oscilación de
+    velocidad en huecos de contacto, altura de salto ~190–198 px) y en arranque Linux.
+  - Documento de apoyo para el libro: `docs/03_movimiento_suave.html`.
 
 ---
 

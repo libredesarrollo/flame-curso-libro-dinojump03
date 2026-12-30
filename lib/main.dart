@@ -18,7 +18,11 @@ class MyGame extends FlameGame
     with HasKeyboardHandlerComponents, HasCollisionDetection {
   double elapsedTime = 0.0;
   int collisionMeteors = 0;
-  late PlayerComponent player;
+  PlayerComponent? _player;
+
+  /// El jugador se crea cuando termina de cargar el mapa; los overlays lo usan
+  /// a través de este getter una vez montado.
+  PlayerComponent get player => _player!;
   late TileMapComponent background;
 
   final world = World();
@@ -36,18 +40,20 @@ class MyGame extends FlameGame
 
     background.loaded.then(
       (value) {
-        player = PlayerComponent(mapSize: background.tiledMap.size, game: this);
-        //add(player);
+        final newPlayer =
+            PlayerComponent(mapSize: background.tiledMap.size, game: this);
+        _player = newPlayer;
+        //add(newPlayer);
 
         cameraComponent = CameraComponent(world: world);
-        cameraComponent.follow(player);
+        cameraComponent.follow(newPlayer);
         cameraComponent.setBounds(Rectangle.fromLTRB(
             0, 0, background.tiledMap.size.x, background.tiledMap.size.y));
         // cameraComponent.viewfinder.anchor = Anchor.bottomLeft;
         cameraComponent.viewfinder.anchor = const Anchor(0.4, 0.4);
         add(cameraComponent);
 
-        world.add(player);
+        world.add(newPlayer);
 
         // camera.followComponent(player,
         //     worldBounds: Rect.fromLTRB(
@@ -83,6 +89,21 @@ class MyGame extends FlameGame
     background.addConsumibles();
   }
 
+  /// Si la ventana pierde el foco o la app pasa a segundo plano, es posible
+  /// que el sistema no entregue el KeyUpEvent; liberamos las teclas para que
+  /// el dino no siga caminando al volver.
+  void releasePlayerKeys() {
+    _player?.releaseKeys();
+  }
+
+  @override
+  void lifecycleStateChange(AppLifecycleState state) {
+    super.lifecycleStateChange(state);
+    if (state != AppLifecycleState.resumed) {
+      releasePlayerKeys();
+    }
+  }
+
   @override
   void onRemove() {
     sound.stopBgm();
@@ -95,8 +116,17 @@ class MyGame extends FlameGame
 }
 
 void main() {
+  final focusNode = FocusNode();
+  final game = MyGame();
+  focusNode.addListener(() {
+    if (!focusNode.hasFocus) {
+      game.releasePlayerKeys();
+    }
+  });
+
   runApp(GameWidget(
-    game: MyGame(),
+    game: game,
+    focusNode: focusNode,
     overlayBuilderMap: {
       'Statistics': (context, MyGame game) {
         return Statistics(
